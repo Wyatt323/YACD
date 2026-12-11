@@ -81,7 +81,11 @@ function Cell({
   fullChain,
   chainIcons,
   locale,
+  switchableGroups,
+  activeSwitcherGroup,
+  onSelectProxyGroup,
   onClose,
+  formatSwitchGroupTip,
 }: {
   column: ConnectionColumn;
   conn: FormattedConn;
@@ -89,7 +93,11 @@ function Cell({
   fullChain: boolean;
   chainIcons: Record<string, string>;
   locale: ReturnType<typeof getDateFnsLocale>;
+  switchableGroups: ReadonlySet<string>;
+  activeSwitcherGroup: string | null;
+  onSelectProxyGroup: (groupName: string, conn: FormattedConn) => void;
   onClose: (id: string, e: React.MouseEvent) => void;
+  formatSwitchGroupTip: (group: string) => string;
 }) {
   switch (column.kind) {
     case 'ctrl':
@@ -135,23 +143,82 @@ function Cell({
 
     case 'chain': {
       if (fullChain) {
+        const hops = [...conn.chains].reverse();
         return (
-          <>
-            <ConnectionChainIcon name={conn.chainGroup} icons={chainIcons} />
-            <span className={s.chainFull} title={conn.chainsFull}>
-              {conn.chainsFull}
-            </span>
-          </>
+          <div className={s.chainFlow}>
+            {hops.map((hop, idx) => {
+              const isLeaf = idx === hops.length - 1;
+              const canSwitch = switchableGroups.has(hop);
+              return (
+                <React.Fragment key={`${hop}-${idx}`}>
+                  {idx > 0 ? (
+                    <span className={s.chainSep} aria-hidden>
+                      ›
+                    </span>
+                  ) : null}
+                  {canSwitch ? (
+                    <button
+                      type="button"
+                      data-proxy-switcher-trigger
+                      className={cx(s.chainBtn, {
+                        [s.chainBtnActive]: activeSwitcherGroup === hop,
+                      })}
+                      title={formatSwitchGroupTip(hop)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectProxyGroup(hop, conn);
+                      }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <ConnectionChainIcon name={hop} icons={chainIcons} />
+                      <span className={s.chainGroupText}>{hop}</span>
+                    </button>
+                  ) : (
+                    <span
+                      className={cx(isLeaf ? s.chainNode : s.chainFull, {
+                        [s.chainDirect]: isLeaf && conn.outboundType === 'Direct',
+                        [s.chainReject]: isLeaf && conn.outboundType === 'Reject',
+                      })}
+                      title={hop}
+                    >
+                      <ConnectionChainIcon name={hop} icons={chainIcons} />
+                      <span className={s.chainGroupText}>{hop}</span>
+                    </span>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
         );
       }
+      const canSwitchOuter = Boolean(conn.chainGroup && switchableGroups.has(conn.chainGroup));
       return (
-        <>
+        <div className={s.chainFlow}>
           {conn.chainGroup ? (
             <>
-              <span className={s.chainGroup} title={conn.chainGroup}>
-                <ConnectionChainIcon name={conn.chainGroup} icons={chainIcons} />
-                <span className={s.chainGroupText}>{conn.chainGroup}</span>
-              </span>
+              {canSwitchOuter ? (
+                <button
+                  type="button"
+                  data-proxy-switcher-trigger
+                  className={cx(s.chainBtn, {
+                    [s.chainBtnActive]: activeSwitcherGroup === conn.chainGroup,
+                  })}
+                  title={formatSwitchGroupTip(conn.chainGroup)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectProxyGroup(conn.chainGroup, conn);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  <ConnectionChainIcon name={conn.chainGroup} icons={chainIcons} />
+                  <span className={s.chainGroupText}>{conn.chainGroup}</span>
+                </button>
+              ) : (
+                <span className={s.chainGroup} title={conn.chainGroup}>
+                  <ConnectionChainIcon name={conn.chainGroup} icons={chainIcons} />
+                  <span className={s.chainGroupText}>{conn.chainGroup}</span>
+                </span>
+              )}
               <span className={s.chainSep} aria-hidden>
                 ›
               </span>
@@ -166,7 +233,7 @@ function Cell({
           >
             {conn.chainNode}
           </span>
-        </>
+        </div>
       );
     }
 
@@ -220,8 +287,12 @@ type RowProps = {
   fullChain: boolean;
   chainIcons: Record<string, string>;
   locale: ReturnType<typeof getDateFnsLocale>;
+  switchableGroups: ReadonlySet<string>;
+  activeSwitcherGroup: string | null;
+  onSelectProxyGroup: (groupName: string, conn: FormattedConn) => void;
   onClose: (id: string, e: React.MouseEvent) => void;
   onOpenDetails: (conn: FormattedConn) => void;
+  formatSwitchGroupTip: (group: string) => string;
 };
 
 function DesktopRow({
@@ -235,8 +306,12 @@ function DesktopRow({
   fullChain,
   chainIcons,
   locale,
+  switchableGroups,
+  activeSwitcherGroup,
+  onSelectProxyGroup,
   onClose,
   onOpenDetails,
+  formatSwitchGroupTip,
 }: RowComponentProps<RowProps>) {
   const conn = rows[index];
 
@@ -269,7 +344,11 @@ function DesktopRow({
               fullChain={fullChain}
               chainIcons={chainIcons}
               locale={locale}
+              switchableGroups={switchableGroups}
+              activeSwitcherGroup={activeSwitcherGroup}
+              onSelectProxyGroup={onSelectProxyGroup}
               onClose={onClose}
+              formatSwitchGroupTip={formatSwitchGroupTip}
             />
           </div>
         ))}
@@ -318,6 +397,9 @@ type Props = {
   /** columns 里能筛选的那些，窄屏的筛选按钮用 */
   filterableColumns: ConnectionColumn[];
   getFilterOptions: (columnId: string) => ColumnFilterOption[];
+  switchableGroups: ReadonlySet<string>;
+  activeSwitcherGroup: string | null;
+  onSelectProxyGroup: (groupName: string, conn: FormattedConn) => void;
 };
 
 export default function ConnectionTable({
@@ -335,6 +417,9 @@ export default function ConnectionTable({
   setColumnFilter,
   filterableColumns,
   getFilterOptions,
+  switchableGroups,
+  activeSwitcherGroup,
+  onSelectProxyGroup,
 }: Props) {
   const { t, i18n } = useTranslation();
   // 同一时间只开一列的筛选弹层
@@ -386,6 +471,11 @@ export default function ConnectionTable({
     return () => window.removeEventListener('keydown', onKey);
   }, [detailConn]);
 
+  const formatSwitchGroupTip = React.useCallback(
+    (group: string) => t('switcher_switch_group_tip', { group }),
+    [t],
+  );
+
   const rowProps = React.useMemo<RowProps>(
     () => ({
       rows: data,
@@ -397,8 +487,12 @@ export default function ConnectionTable({
       fullChain,
       chainIcons,
       locale,
+      switchableGroups,
+      activeSwitcherGroup,
+      onSelectProxyGroup,
       onClose: handleClose,
       onOpenDetails: handleOpenDetails,
+      formatSwitchGroupTip,
     }),
     [
       data,
@@ -410,8 +504,12 @@ export default function ConnectionTable({
       fullChain,
       chainIcons,
       locale,
+      switchableGroups,
+      activeSwitcherGroup,
+      onSelectProxyGroup,
       handleClose,
       handleOpenDetails,
+      formatSwitchGroupTip,
     ],
   );
 
@@ -590,7 +688,16 @@ export default function ConnectionTable({
       </div>
 
       {detailConn ? (
-        <ConnectionDetailModal conn={detailConn} onRequestClose={handleCloseDetails} />
+        <ConnectionDetailModal
+          conn={detailConn}
+          isClosed={isClosed}
+          switchableGroups={switchableGroups}
+          onSelectProxyGroup={(groupName) => {
+            setDetailId(null);
+            onSelectProxyGroup(groupName, detailConn);
+          }}
+          onRequestClose={handleCloseDetails}
+        />
       ) : null}
 
       <div className={s.footer}>

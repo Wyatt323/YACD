@@ -1,10 +1,10 @@
+import { useAtomValue } from 'jotai';
+
 import Connections from '~/components/connections/Connections';
-import { getClashAPIConfig } from '~/store/app';
-import { connect } from '~/store/StateProvider';
-import { State } from '~/store/types';
+import { clashAPIConfigAtom, proxiesAppConfigAtom } from '~/store/app';
 
-const mapState = (state: State) => ({
-  apiConfig: getClashAPIConfig(state),
-});
-
-export default connect(mapState)(Connections);
+export default function ConnectionsPage() {
+  const apiConfig = useAtomValue(clashAPIConfigAtom);
+  const appConfig = useAtomValue(proxiesAppConfigAtom);
+  return <Connections apiConfig={apiConfig} appConfig={appConfig} />;
+}
