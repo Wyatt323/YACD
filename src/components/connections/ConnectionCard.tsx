@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, X } from '~/components/shared/FeatherIcons';
 import { getDateFnsLocale } from '~/misc/date-locale';
 import prettyBytes from '~/misc/pretty-bytes';
-import { formatElapsed } from '~/modules/connections/utils';
+import { formatElapsed, splitHostTail } from '~/modules/connections/utils';
 import { FormattedConn } from '~/store/connections';
 
 import s from './ConnectionCard.module.scss';
@@ -28,6 +28,7 @@ const ConnectionCard = React.memo(function ConnectionCard({
 
   const timeAgo = formatElapsed(conn.start, getDateFnsLocale(i18n.language));
   const busy = (conn.downloadSpeedCurr ?? 0) + (conn.uploadSpeedCurr ?? 0) > 0;
+  const { head: hostHead, tail: hostTail } = splitHostTail(conn.host);
 
   return (
     <div
@@ -44,7 +45,10 @@ const ConnectionCard = React.memo(function ConnectionCard({
     >
       <div className={s.row}>
         <span className={cx(s.dot, { [s.dotBusy]: busy })} aria-hidden />
-        <div className={s.host}>{conn.host}</div>
+        <div className={s.host} title={conn.host}>
+          <span className={s.hostHead}>{hostHead}</span>
+          {hostTail ? <span className={s.hostTail}>{hostTail}</span> : null}
+        </div>
         <div className={s.time}>{timeAgo}</div>
       </div>
 
