@@ -57,6 +57,8 @@ export type ServerIconSet = {
   profile: { id: string; name: string };
   icons: Record<string, string>;
   initialized: boolean;
+  sources?: Record<string, string>;
+  missing?: string[];
 };
 
 const ICON_ENDPOINT = '/_yacd/icons';
@@ -73,11 +75,14 @@ export async function fetchServerIcons(): Promise<ServerIconSet | null> {
   return (await response.json()) as ServerIconSet;
 }
 
-export async function importBrowserIcons(icons: Record<string, string>): Promise<ServerIconSet> {
+export async function importBrowserIcons(
+  icons: Record<string, string>,
+  templateId: string,
+): Promise<ServerIconSet> {
   const response = await fetch(ICON_ENDPOINT, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ icons }),
+    body: JSON.stringify({ icons, templateId }),
   });
   if (!response.ok) throw new Error(`Icon import failed: ${response.status}`);
   return (await response.json()) as ServerIconSet;
@@ -95,4 +100,11 @@ export async function saveServerIcon(
   });
   if (!response.ok) throw new Error(`Icon save failed: ${response.status}`);
   return (await response.json()) as ServerIconSet;
+}
+
+export function bundledIcon(url?: string) {
+  const match = url?.match(
+    /^https:\/\/raw\.githubusercontent\.com\/Hawaiine\/Oasisic-Icons\/main\/icons\/.+\/([\w.-]+\.png)$/,
+  );
+  return match ? '/_yacd/icons?builtin=' + match[1] : url;
 }

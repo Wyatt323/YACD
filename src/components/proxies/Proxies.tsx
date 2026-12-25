@@ -1,14 +1,14 @@
-import cx from 'clsx';
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { GroupIconPicker } from '~/components/proxies/GroupIconPicker';
-import { IconTemplateManager } from '~/components/proxies/IconTemplateManager';
 import { GroupKindFilter } from '~/components/proxies/GroupKindFilter';
+import { IconTemplateManager } from '~/components/proxies/IconTemplateManager';
 import { ProxiesHeader } from '~/components/proxies/ProxiesHeader';
 import { ProxiesSkeleton } from '~/components/proxies/ProxiesSkeleton';
 import { ProxyGroup } from '~/components/proxies/ProxyGroup';
 import { ProxyProvider } from '~/components/proxies/ProxyProvider';
+import { cn } from '~/lib/utils';
 import {
   browserIconsNeedMigration,
   fetchServerIcons,
@@ -41,7 +41,16 @@ import {
 import { ProxiesAppConfig } from '~/modules/proxies/utils';
 import { ClashAPIConfig } from '~/types';
 
-import s0 from './Proxies.module.scss';
+export const proxiesPageClass = 'pb-8';
+export const proxiesGroupsContainerClass =
+  'px-8 py-4 flex flex-col gap-3 max-[1024px]:px-4 max-[1024px]:pt-3 max-[1024px]:pb-4 max-[768px]:gap-2 max-[768px]:px-3 max-[768px]:pt-2 max-[768px]:pb-3';
+export const proxiesDoubleColumnClass = 'min-[1200px]:flex-row min-[1200px]:items-start';
+// Single-column relies on column wrapper for gap and order; double-column uses display:contents below 1200px
+// so the container takes over flex ordering across both columns.
+export const proxiesColumnClass = 'flex flex-col gap-3 max-[768px]:gap-2';
+export const proxiesDoubleColumnItemClass = 'flex-1 min-w-0 max-[1199px]:contents';
+// Skip layout/paint for off-screen groups; `auto` retains last rendered height so scrolling does not jump.
+const groupWrapperClass = '[content-visibility:auto] [contain-intrinsic-size:auto_200px]';
 
 type Props = {
   collapsibleIsOpen: Record<string, boolean>;
@@ -91,7 +100,7 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
         const oldIcons = browserIconsNeedMigration(backendKey)
           ? readGroupIconAssignments()[backendKey] || {}
           : {};
-        if (!saved.initialized) saved = await importBrowserIcons(oldIcons);
+        if (!saved.initialized) saved = await importBrowserIcons(oldIcons, saved.profile.id);
         if (!active || generation !== iconWriteGeneration.current) return;
         markBrowserIconsMigrated(backendKey);
         setServerIconSet(saved);
@@ -139,7 +148,18 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
     [backendKey, iconStorage, serverIconSet],
   );
 
-  const activeIcons = iconStorage === 'server' ? serverIconSet?.icons : iconAssignments[backendKey];
+  const shared = iconStorage !== 'local' ? serverIconSet : null;
+  const activeIcons =
+    shared?.icons ?? (iconStorage === 'local' ? iconAssignments[backendKey] : undefined);
+  const localBySource = React.useMemo(
+    () =>
+      new Map(
+        Object.entries(shared?.sources || {}).map(
+          ([group, url]) => [url, shared?.icons[group]] as const,
+        ),
+      ),
+    [shared],
+  );
 
   const changeTemplate = async (action: () => Promise<IconTemplateState>) => {
     iconWriteGeneration.current += 1;
@@ -207,9 +227,9 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
     providerNames,
   );
 
-  const containerClassName = cx(s0.groupsContainer, {
-    [s0.doubleColumn]: appConfig.proxiesLayout === 'double',
-  });
+  const isDouble = appConfig.proxiesLayout === 'double';
+  const containerClassName = cn(proxiesGroupsContainerClass, isDouble && proxiesDoubleColumnClass);
+  const columnClassName = cn(proxiesColumnClass, isDouble && proxiesDoubleColumnItemClass);
 
   const content =
     activeTab === 'proxies' ? (
@@ -223,12 +243,14 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
         ) : null}
         <div className={containerClassName}>
           {proxyGroups.map((column, i) => (
-            <div key={i} className={s0.column}>
+            <div key={i} className={columnClassName}>
               {column.map(({ name, i: originalIndex }) => (
-                <div className={s0.group} key={name} style={{ order: originalIndex }}>
+                <div className={groupWrapperClass} key={name} style={{ order: originalIndex }}>
                   <ProxyGroup
                     name={name}
                     iconOverrides={activeIcons || {}}
+                    loadingIcons={iconStorage === 'loading'}
+                    localBundle={!!shared?.sources}
                     onEditIcon={() => setEditingGroupName(name)}
                     delay={delay}
                     apiConfig={apiConfig}
@@ -246,9 +268,9 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
     ) : (
       <div className={containerClassName}>
         {providers.map((column, i) => (
-          <div key={i} className={s0.column}>
+          <div key={i} className={columnClassName}>
             {column.map(({ item, i: originalIndex }) => (
-              <div className={s0.group} key={item.name} style={{ order: originalIndex }}>
+              <div className={groupWrapperClass} key={item.name} style={{ order: originalIndex }}>
                 <ProxyProvider
                   name={item.name}
                   proxies={item.proxies}
@@ -271,7 +293,7 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
     );
 
   return (
-    <div className={s0.page}>
+    <div className={proxiesPageClass}>
       <ProxiesHeader
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -299,15 +321,26 @@ function ProxiesContent({ collapsibleIsOpen, apiConfig, appConfig }: Props) {
         />
       ) : null}
       {iconStorage === 'error' ? <p role="alert">{t('group_icons_server_error')}</p> : null}
+      {shared?.missing?.length ? (
+        <p className="mx-8 mt-2 text-sm text-warn" role="status">
+          {t('icon_migration_pending', { groups: shared.missing.join('、') })}
+        </p>
+      ) : null}
       {content}
       <GroupIconPicker
         isOpen={editingGroupName !== null}
         groupName={editingGroupName || ''}
-        selectedUrl={editingGroupName ? activeIcons?.[editingGroupName] : undefined}
+        selectedUrl={
+          editingGroupName
+            ? shared?.sources?.[editingGroupName] || activeIcons?.[editingGroupName]
+            : undefined
+        }
+        localBySource={localBySource}
+        localBundle={!!shared?.sources}
         configIcon={editingGroupName ? proxies[editingGroupName]?.icon : undefined}
         storageMode={iconStorage}
         onSelect={(url) => {
-          if (editingGroupName) setGroupIcon(editingGroupName, url);
+          if (editingGroupName) return setGroupIcon(editingGroupName, url);
         }}
         onClose={() => setEditingGroupName(null)}
       />

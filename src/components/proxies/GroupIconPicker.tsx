@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import Modal from '~/components/shared/Modal';
-import { isWebImageUrl } from '~/modules/proxies/groupIcons';
+import { bundledIcon, isWebImageUrl } from '~/modules/proxies/groupIcons';
 import {
   deleteIconLibrary,
   getIconLibraries,
@@ -12,12 +12,14 @@ import {
 } from '~/modules/proxies/iconLibraries';
 import catalog from '~/oasisic-icons.json';
 
-import s from './GroupIconPicker.module.scss';
+import s from './GroupIconPicker.module.css';
 
 type Props = {
   isOpen: boolean;
   groupName: string;
   selectedUrl?: string;
+  localBySource: Map<string, string | undefined>;
+  localBundle: boolean;
   configIcon?: string;
   storageMode: 'loading' | 'local' | 'server' | 'error';
   onSelect: (url: string | undefined) => Promise<void> | void;
@@ -28,6 +30,8 @@ export function GroupIconPicker({
   isOpen,
   groupName,
   selectedUrl,
+  localBySource,
+  localBundle,
   configIcon,
   storageMode,
   onSelect,
@@ -73,6 +77,7 @@ export function GroupIconPicker({
     };
   }, [isOpen, storageMode, t]);
 
+  const preview = (url: string) => localBySource.get(url) || (localBundle ? bundledIcon(url) : url);
   const selectedLibrary = libraries.find((item) => item.id === libraryId);
   const allIcons = React.useMemo(
     () => [
@@ -196,7 +201,7 @@ export function GroupIconPicker({
           onClick={() => void choose(undefined)}
           disabled={saving}
         >
-          <img src={configIcon} alt="" referrerPolicy="no-referrer" />
+          <img src={preview(configIcon)} alt="" referrerPolicy="no-referrer" />
           <span>{t('use_config_icon_default')}</span>
         </button>
       ) : null}
@@ -286,7 +291,7 @@ export function GroupIconPicker({
             aria-pressed={selectedUrl === icon.url}
             disabled={saving}
           >
-            <img src={icon.url} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            <img src={preview(icon.url)} alt="" loading="lazy" referrerPolicy="no-referrer" />
             <span>{icon.name}</span>
           </button>
         ))}

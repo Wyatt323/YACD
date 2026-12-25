@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import * as path from 'path';
 import { defineConfig } from 'vite';
@@ -6,7 +7,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json' with { type: 'json' };
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   define: {
     __VERSION__: JSON.stringify(pkg.version),
   },
@@ -29,22 +30,46 @@ export default defineConfig(({ mode }) => ({
     outDir: 'public',
   },
   plugins: [
+    tailwindcss(),
     react(),
     VitePWA({
       srcDir: 'src',
-      outDir: 'public',
       filename: 'sw.ts',
       strategies: 'injectManifest',
+      injectRegister: false,
       base: './',
+      includeAssets: ['yacd.ico', 'yacd.png', 'apple-touch-icon-precomposed.png'],
       manifest: {
+        id: './',
+        name: 'Yacd - Yet Another Clash Dashboard',
+        short_name: 'yacd',
+        description: 'Yet Another Clash Dashboard',
+        start_url: './',
+        scope: './',
+        display: 'standalone',
+        background_color: '#eef2f6',
+        theme_color: '#eef2f6',
         icons: [
           {
-            src: 'apple-touch-icon-precomposed.png',
+            src: 'pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'yacd.png',
             sizes: '512x512',
             type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       },
     }),
   ],
-}));
+});

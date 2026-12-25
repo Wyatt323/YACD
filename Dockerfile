@@ -5,16 +5,15 @@ COPY bun.lock package.json ./
 RUN bun install --frozen-lockfile
 
 COPY . .
-RUN bun run build \
-  # remove source maps - people like small image
-  && rm public/*.map || true
+RUN bun run build && rm -f public/*.map
 
 FROM --platform=$TARGETPLATFORM nginx:alpine
 RUN apk add --no-cache nodejs
 COPY docker/nginx-default.conf /etc/nginx/conf.d/default.conf
 RUN rm -rf /usr/share/nginx/html/*
 COPY --from=builder /app/public /usr/share/nginx/html
-COPY server/icon-store.cjs /opt/yacd/icon-store.cjs
+COPY server/icon-store.cjs server/icon-assets.cjs /opt/yacd/
+COPY server/oasisic/ /opt/yacd/oasisic/
 ENV YACD_DEFAULT_BACKEND "http://127.0.0.1:9090"
 ADD docker-entrypoint.sh /
 CMD ["/docker-entrypoint.sh"]

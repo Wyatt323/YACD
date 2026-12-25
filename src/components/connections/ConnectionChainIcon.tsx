@@ -1,7 +1,5 @@
 import * as React from 'react';
 
-import s from './ConnectionChainIcon.module.scss';
-
 type Props = {
   name: string;
   icons: Record<string, string>;
@@ -14,7 +12,7 @@ export function ConnectionChainIcon({ name, icons }: Props) {
 
   return (
     <img
-      className={s.icon}
+      className="inline-block size-4 shrink-0 rounded object-contain"
       src={url}
       alt=""
       aria-hidden

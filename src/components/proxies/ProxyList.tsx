@@ -1,4 +1,3 @@
-import cx from 'clsx';
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -6,7 +5,6 @@ import { getProxyLatency } from '~/modules/proxies/utils';
 import { DelayMapping, ProxiesMapping } from '~/store/types';
 
 import { Proxy, ProxySmall } from './Proxy';
-import s from './ProxyList.module.scss';
 
 type ProxyListProps = {
   all: string[];
@@ -61,8 +59,10 @@ function AdaptiveDetail({
 
   return (
     <div
-      className={cx(s.list, s.detail)}
-      style={{ '--proxy-card-min-width': `${cardWidth}px` } as React.CSSProperties}
+      className="grid gap-2 mt-3"
+      style={{
+        gridTemplateColumns: 'repeat(auto-fill,minmax(min(100%, ' + cardWidth + 'px),1fr))',
+      }}
     >
       {children}
     </div>
@@ -119,7 +119,7 @@ export function ProxyListSummaryView({
   itemOnTapCallback,
 }: ProxyListProps) {
   return (
-    <div className={cx(s.list, s.summary)}>
+    <div className="flex flex-nowrap gap-[5px] items-center">
       {all.map((proxyName) => {
         const proxy = proxies[proxyName] || {
           name: proxyName,
@@ -170,11 +170,11 @@ export function ProxyListGroupedByProvider({
   return (
     <div>
       {groups.map(({ label, names }) => (
-        <div key={label} className={s.providerGroup}>
+        <div key={label} className="mt-3">
           {label ? (
-            <div className={s.providerLabel}>
+            <div className="flex items-center justify-between gap-2 text-[0.72rem] font-semibold text-muted-foreground">
               <span>{label}</span>
-              <span className={s.providerQty}>{t('node_qty', { n: names.length })}</span>
+              <span className="font-mono font-normal">{t('node_qty', { n: names.length })}</span>
             </div>
           ) : null}
           <AdaptiveDetail names={names} proxies={proxies}>

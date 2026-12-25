@@ -3,15 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const assets = require('./icon-assets.cjs');
+
 const configFile = process.env.YACD_CONFIG_FILE;
 const profileKey = process.env.YACD_PROFILE_KEY?.trim();
 const dataFile = process.env.YACD_ICON_DATA_FILE || '/data/group-icons.json';
 const port = Number(process.env.YACD_ICON_PORT || 3001);
 const host = process.env.YACD_ICON_HOST || '127.0.0.1';
-const assetDir = process.env.YACD_ICON_ASSET_DIR || path.join(path.dirname(dataFile), 'icon-assets');
-const iconAssetPrefix = '/_yacd/icon-files/';
-const maxIconBytes = 2 * 1024 * 1024;
-const iconFilePattern = /^[a-f0-9]{64}\.(?:png|jpg|jpeg|gif|webp|svg|ico|avif|bmp|img)$/;
 
 function legacyProfile() {
   if (profileKey) {
@@ -103,70 +101,6 @@ function validIcon(url) {
   }
 }
 
-function isLocalIconUrl(value) {
-  return typeof value === 'string' && value.startsWith(iconAssetPrefix) && iconFilePattern.test(value.slice(iconAssetPrefix.length));
-}
-
-function extensionForContentType(contentType) {
-  const type = (contentType || '').split(';', 1)[0].trim().toLowerCase();
-  return ({
-    'image/png': 'png',
-    'image/jpeg': 'jpg',
-    'image/gif': 'gif',
-    'image/webp': 'webp',
-    'image/svg+xml': 'svg',
-    'image/x-icon': 'ico',
-    'image/vnd.microsoft.icon': 'ico',
-    'image/avif': 'avif',
-    'image/bmp': 'bmp',
-  })[type] || 'img';
-}
-
-function contentTypeForExtension(extension) {
-  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif', bmp: 'image/bmp' })[extension] || 'application/octet-stream';
-}
-
-async function downloadIcon(url) {
-  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) });
-  if (!response.ok) throw new Error(`Icon download returned ${response.status}`);
-  const length = Number(response.headers.get('content-length'));
-  if (Number.isFinite(length) && length > maxIconBytes) throw new Error('Icon is too large');
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0 || bytes.length > maxIconBytes) throw new Error('Icon is empty or too large');
-  const hash = crypto.createHash('sha256').update(url).digest('hex');
-  const fileName = `${hash}.${extensionForContentType(response.headers.get('content-type'))}`;
-  fs.mkdirSync(assetDir, { recursive: true });
-  const filePath = path.join(assetDir, fileName);
-  if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, bytes, { mode: 0o600 });
-  return iconAssetPrefix + fileName;
-}
-
-async function materializeIcon(value) {
-  if (isLocalIconUrl(value)) return value;
-  return downloadIcon(value);
-}
-
-async function materializeProfileIcons(data) {
-  let changed = false;
-  for (const profile of Object.values(data.profiles || {})) {
-    const icons = profile?.icons;
-    if (!icons || typeof icons !== 'object') continue;
-    for (const [group, value] of Object.entries(icons)) {
-      if (isLocalIconUrl(value) || !validIcon(value)) continue;
-      try {
-        const local = await materializeIcon(value);
-        if (local !== value) {
-          icons[group] = local;
-          changed = true;
-        }
-      } catch (error) {
-        console.error(`Could not materialize icon for ${group}:`, error.message);
-      }
-    }
-  }
-  return changed;
-}
-
 function validGroup(group) {
   return (
     typeof group === 'string' &&
@@ -201,31 +135,91 @@ function validLibrary(library) {
   );
 }
 
-function sendBinary(response, status, contentType, body) {
-  response.writeHead(status, {
-    'Content-Type': contentType,
-    'Cache-Control': 'public, max-age=31536000, immutable',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  response.end(body);
+function iconState(data) {
+  const profile = activeTemplate(data);
+  const saved = data.profiles[profile.id];
+  const icons = {};
+  const missing = [];
+  for (const [group, value] of Object.entries(saved?.icons || {})) {
+    if (assets.exists(value)) icons[group] = assets.prefix + assets.localName(value);
+    else missing.push(group);
+  }
+  return { profile, icons, missing, sources: saved?.sources || {}, initialized: Boolean(saved) };
+}
+
+// A second template can reuse an existing snapshot even when its source is offline.
+function savedAsset(data, source) {
+  for (const profile of Object.values(data.profiles)) {
+    for (const [group, original] of Object.entries(profile.sources || {})) {
+      if (original === source && assets.exists(profile.icons[group])) return profile.icons[group];
+    }
+  }
+}
+
+// Re-read after each download. A template can change or disappear while a request runs.
+let migrating = false;
+let rescan = false;
+async function migrate() {
+  if (migrating) {
+    rescan = true;
+    return;
+  }
+  migrating = true;
+  try {
+    const jobs = new Map();
+    for (const [id, profile] of Object.entries(readData().profiles)) {
+      for (const [group, value] of Object.entries(profile.icons || {})) {
+        if (assets.exists(value)) continue;
+        const source = validIcon(value) ? value : profile.sources?.[group];
+        if (!validIcon(source) || !validGroup(group)) continue;
+        if (!jobs.has(source)) jobs.set(source, []);
+        jobs.get(source).push({ id, group, value });
+      }
+    }
+    const queue = jobs.entries();
+    async function worker() {
+      for (const [source, targets] of queue) {
+        try {
+          const local = savedAsset(readData(), source) || (await assets.store(source));
+          const data = readData();
+          let dirty = false;
+          for (const { id, group, value } of targets) {
+            const profile = data.profiles[id];
+            if (profile?.icons?.[group] !== value) continue;
+            profile.icons[group] = local;
+            (profile.sources ??= {})[group] = source;
+            dirty = true;
+          }
+          if (dirty) writeData(data);
+        } catch (error) {
+          console.warn('Template icon unavailable, will retry:', error.code || error.name);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker));
+  } catch (error) {
+    console.error('Icon migration failed:', error.code || error.name);
+  } finally {
+    migrating = false;
+    if (rescan) {
+      rescan = false;
+      setImmediate(migrate);
+    }
+  }
 }
 
 const server = http.createServer(async (request, response) => {
-  const pathname = new URL(request.url, 'http://localhost').pathname;
-  if (pathname.startsWith(iconAssetPrefix)) {
-    const fileName = pathname.slice(iconAssetPrefix.length);
-    if (request.method !== 'GET' && request.method !== 'HEAD') return send(response, 405, { error: 'Method not allowed' });
-    if (!iconFilePattern.test(fileName)) return send(response, 404, { error: 'Icon not found' });
-    const filePath = path.join(assetDir, fileName);
-    if (!fs.existsSync(filePath)) return send(response, 404, { error: 'Icon not found' });
-    const contentType = contentTypeForExtension(fileName.split('.').pop());
-    return sendBinary(response, 200, contentType, request.method === 'HEAD' ? Buffer.alloc(0) : fs.readFileSync(filePath));
-  }
-  if (!['/_yacd/icons', '/_yacd/libraries', '/_yacd/templates'].includes(pathname)) {
-    return send(response, 404, { error: 'Not found' });
-  }
-
   try {
+    const url = new URL(request.url, 'http://localhost');
+    const { pathname } = url;
+    if (
+      (pathname === '/_yacd/icons' || pathname.startsWith(assets.legacyPrefix)) &&
+      assets.serve(url, request, response)
+    )
+      return;
+    if (!['/_yacd/icons', '/_yacd/libraries', '/_yacd/templates'].includes(pathname)) {
+      return send(response, 404, { error: 'Not found' });
+    }
     if (pathname === '/_yacd/templates') {
       if (request.method === 'GET') {
         const data = readData();
@@ -322,18 +316,8 @@ const server = http.createServer(async (request, response) => {
     }
 
     let data = readData();
-    let changed = ensureTemplates(data);
-    if (await materializeProfileIcons(data)) changed = true;
-    if (changed) writeData(data);
-    let current = activeTemplate(data);
-    if (request.method === 'GET') {
-      const saved = data.profiles[current.id];
-      return send(response, 200, {
-        profile: current,
-        icons: saved?.icons || {},
-        initialized: Boolean(saved),
-      });
-    }
+    if (ensureTemplates(data)) writeData(data);
+    if (request.method === 'GET') return send(response, 200, iconState(data));
 
     if (request.method !== 'PATCH' && request.method !== 'POST') {
       return send(response, 405, { error: 'Method not allowed' });
@@ -344,40 +328,60 @@ const server = http.createServer(async (request, response) => {
     const body = await readBody(request);
     data = readData();
     if (ensureTemplates(data)) writeData(data);
-    current = activeTemplate(data);
+    const current = activeTemplate(data);
     if (body?.templateId && body.templateId !== current.id) {
       return send(response, 409, { error: 'Active template changed; refresh and retry' });
     }
-    const icons = data.profiles[current.id]?.icons || {};
     if (request.method === 'PATCH') {
-      if (!body || !validGroup(body.group) || (body.url !== null && !validIcon(body.url) && !isLocalIconUrl(body.url))) {
+      if (!body || !validGroup(body.group) || (body.url !== null && !validIcon(body.url))) {
         return send(response, 400, { error: 'Invalid group or icon URL' });
       }
-      if (body.url === null) delete icons[body.group];
-      else icons[body.group] = await materializeIcon(body.url);
-    } else {
-      if (!body || !body.icons || typeof body.icons !== 'object' || Array.isArray(body.icons)) {
-        return send(response, 400, { error: 'Invalid icon map' });
-      }
-      for (const [group, url] of Object.entries(body.icons)) {
-        if (!validGroup(group) || (!validIcon(url) && !isLocalIconUrl(url))) {
-          return send(response, 400, { error: 'Invalid icon map' });
+      let local;
+      if (body.url !== null) {
+        try {
+          local = savedAsset(data, body.url) || (await assets.store(body.url));
+        } catch {
+          return send(response, 422, { error: 'Could not save an image from this URL' });
         }
       }
-      // Migrate old browser settings only into an empty server profile.
+      data = readData();
+      if (activeTemplate(data).id !== current.id) {
+        return send(response, 409, { error: 'Active template changed; refresh and retry' });
+      }
+      const profile = data.profiles[current.id] || { icons: {} };
+      if (body.url === null) {
+        delete profile.icons[body.group];
+        if (profile.sources) delete profile.sources[body.group];
+      } else {
+        profile.icons[body.group] = local;
+        (profile.sources ??= {})[body.group] = body.url;
+      }
+      data.profiles[current.id] = profile;
+      writeData(data);
+    } else {
+      if (
+        !body?.icons ||
+        typeof body.icons !== 'object' ||
+        Array.isArray(body.icons) ||
+        Object.entries(body.icons).some(([group, url]) => !validGroup(group) || !validIcon(url))
+      ) {
+        return send(response, 400, { error: 'Invalid icon map' });
+      }
       if (!data.profiles[current.id]) {
-        for (const [group, url] of Object.entries(body.icons)) icons[group] = await materializeIcon(url);
+        data.profiles[current.id] = { icons: body.icons };
+        writeData(data);
+        void migrate();
       }
     }
-    data.profiles[current.id] = { icons };
-    writeData(data);
-    return send(response, 200, { profile: current, icons, initialized: true });
+    return send(response, 200, iconState(data));
   } catch (error) {
     console.error('Icon storage error:', error);
     return send(response, 503, { error: 'Icon storage unavailable' });
   }
 });
 
+void migrate();
+setInterval(migrate, 10 * 60_000).unref();
 server.listen(port, host, () => {
   console.log(`Yacd icon storage listening on ${host}:${port}`);
 });

@@ -1,28 +1,42 @@
-import { atom, getDefaultStore } from 'jotai';
+import { Toast } from '@base-ui/react/toast';
 
 export type ToastKind = 'success' | 'error' | 'info';
 
-export type Toast = {
-  id: number;
-  kind: ToastKind;
-  message: string;
-};
-
-export const toastsAtom = atom<Toast[]>([]);
-
 const DEFAULT_DURATION_MS = 6000;
 
-// 用默认 store，这样非组件代码（store 里的 thunk）也能弹通知
-const store = getDefaultStore();
-let seq = 0;
+export const toastManager = Toast.createToastManager();
 
-export function dismissToast(id: number) {
-  store.set(toastsAtom, (prev) => prev.filter((t) => t.id !== id));
+export function dismissToast(id: string) {
+  toastManager.close(id);
 }
 
-export function toast(kind: ToastKind, message: string, duration = DEFAULT_DURATION_MS) {
-  const id = ++seq;
-  store.set(toastsAtom, (prev) => [...prev, { id, kind, message }]);
-  setTimeout(() => dismissToast(id), duration);
-  return id;
+export type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
+export type ToastOptions = {
+  duration?: number;
+  action?: ToastAction;
+};
+
+export function toast(
+  kind: ToastKind,
+  message: string,
+  durationOrOptions: number | ToastOptions = DEFAULT_DURATION_MS,
+): string {
+  const opts: ToastOptions =
+    typeof durationOrOptions === 'number' ? { duration: durationOrOptions } : durationOrOptions;
+  return toastManager.add({
+    type: kind,
+    description: message,
+    timeout: opts.duration ?? DEFAULT_DURATION_MS,
+    priority: kind === 'error' ? 'high' : 'low',
+    actionProps: opts.action
+      ? {
+          children: opts.action.label,
+          onClick: opts.action.onClick,
+        }
+      : undefined,
+  });
 }

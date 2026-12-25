@@ -1,10 +1,10 @@
+import { CheckCircle2, ChevronDown, Pencil, Trash2, X } from 'lucide-react';
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { CheckCircle, ChevronDown, Edit3, Trash2, X } from '~/components/shared/FeatherIcons';
 import type { IconTemplateState } from '~/modules/proxies/iconTemplates';
 
-import s from './IconTemplateManager.module.scss';
+import s from './IconTemplateManager.module.css';
 
 type Props = {
   state: IconTemplateState;
@@ -149,7 +149,7 @@ export function IconTemplateManager({ state, onCreate, onSelect, onRename, onDel
                   onClick={() => selectTemplate(item.id)}
                 >
                   <span>{item.name}</span>
-                  {item.id === state.activeId ? <CheckCircle size={15} aria-hidden /> : null}
+                  {item.id === state.activeId ? <CheckCircle2 size={15} aria-hidden /> : null}
                 </button>
               ))}
             </div>
@@ -173,7 +173,7 @@ export function IconTemplateManager({ state, onCreate, onSelect, onRename, onDel
             title={t('icon_template_rename')}
             aria-label={t('icon_template_rename')}
           >
-            <Edit3 size={15} aria-hidden />
+            <Pencil size={15} aria-hidden />
           </button>
           <button
             type="button"

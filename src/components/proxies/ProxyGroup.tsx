@@ -1,9 +1,11 @@
+import { Pin, PinOff } from 'lucide-react';
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { LuPin, LuPinOff } from 'react-icons/lu';
 
 import Collapsible from '~/components/shared/Collapsible';
 import { useVersion } from '~/hooks/useVersion';
+import { cn } from '~/lib/utils';
+import { bundledIcon } from '~/modules/proxies/groupIcons';
 import {
   useFilterAwareCollapse,
   useFilteredAndSorted,
@@ -25,7 +27,6 @@ import {
   ProxyCardHeader,
   ProxyCardStatusRow,
 } from './ProxyCard';
-import s0 from './ProxyCard.module.scss';
 import { ProxyList, ProxyListGroupedByProvider, ProxyListSummaryView } from './ProxyList';
 
 const { memo, useCallback, useMemo } = React;
@@ -34,13 +35,14 @@ function buildNowChain(
   proxies: ProxiesMapping,
   groupName: string,
   iconOverrides: Record<string, string>,
+  defaultIcon: (name: string) => string | undefined,
 ): NowChainItem[] {
   const group = proxies[groupName] as ProxyItem & { now?: string };
   if (!group?.now) return [];
 
   const part = (name: string): NowChainItem => ({
     name,
-    icon: iconOverrides[name] || proxies[name]?.icon,
+    icon: iconOverrides[name] || defaultIcon(name),
   });
   const parts: NowChainItem[] = [part(group.now)];
   let current = proxies[group.now] as ProxyItem & { now?: string };
@@ -59,8 +61,10 @@ function buildNowChain(
 
 type Props = {
   name: string;
-  iconOverrides: Record<string, string>;
-  onEditIcon: () => void;
+  iconOverrides?: Record<string, string>;
+  localBundle: boolean;
+  loadingIcons: boolean;
+  onEditIcon?: () => void;
   delay: DelayMapping;
   proxies: ProxiesMapping;
   isOpen: boolean;
@@ -71,8 +75,10 @@ type Props = {
 
 export const ProxyGroup = memo(function ProxyGroup({
   name,
-  iconOverrides,
+  iconOverrides = {},
   onEditIcon,
+  localBundle,
+  loadingIcons,
   delay,
   proxies,
   isOpen,
@@ -95,9 +101,14 @@ export const ProxyGroup = memo(function ProxyGroup({
     nameMatched,
   );
 
+  const defaultIcon = useCallback(
+    (key: string) =>
+      loadingIcons ? undefined : localBundle ? bundledIcon(proxies[key]?.icon) : proxies[key]?.icon,
+    [loadingIcons, localBundle, proxies],
+  );
   const nowChain = useMemo(
-    () => buildNowChain(proxies, name, iconOverrides),
-    [proxies, name, iconOverrides],
+    () => buildNowChain(proxies, name, iconOverrides, defaultIcon),
+    [proxies, name, iconOverrides, defaultIcon],
   );
   const nowLatency = useMemo(
     () => (now ? getProxyLatency(proxies, delay, now) : undefined),
@@ -151,7 +162,7 @@ export const ProxyGroup = memo(function ProxyGroup({
     <ProxyCard>
       <ProxyCardHeader
         name={name}
-        logoUrl={iconOverrides[name] || group?.icon}
+        logoUrl={iconOverrides[name] || defaultIcon(name)}
         onEditLogo={onEditIcon}
         type={type}
         isOpen={effectiveIsOpen}
@@ -167,7 +178,7 @@ export const ProxyGroup = memo(function ProxyGroup({
             // button is not guaranteed to stay off the header across browsers.
             <button
               type="button"
-              className={s0.fixedPin}
+              className="group/pin inline-flex items-center justify-center shrink-0 appearance-none size-[22px] p-0 border-0 rounded-md bg-accent-soft text-accent-soft-foreground cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 aria-disabled:opacity-50 aria-disabled:cursor-default"
               title={t('group_fixed_resume_tip', { name: fixed })}
               aria-label={t('group_fixed_resume_tip', { name: fixed })}
               aria-disabled={isResumeBlocked}
@@ -178,11 +189,22 @@ export const ProxyGroup = memo(function ProxyGroup({
               }}
               onKeyDown={(event) => event.stopPropagation()}
             >
-              <LuPin className={s0.pinIcon} aria-hidden />
-              <LuPinOff className={s0.pinOffIcon} aria-hidden />
+              <Pin
+                size={13}
+                className={cn(!isResumeBlocked && 'group-hover/pin:hidden')}
+                aria-hidden
+              />
+              <PinOff
+                size={13}
+                className={cn('hidden', !isResumeBlocked && 'group-hover/pin:block')}
+                aria-hidden
+              />
             </button>
           ) : fixed ? (
-            <span className={s0.fixedBadge} title={t('group_fixed_tip')}>
+            <span
+              className="shrink-0 text-[0.68rem] font-medium leading-none px-[7px] py-1 rounded-md bg-accent-soft text-accent-soft-foreground cursor-help"
+              title={t('group_fixed_tip')}
+            >
               {t('group_fixed')}
             </span>
           ) : null

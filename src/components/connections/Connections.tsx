@@ -17,14 +17,17 @@ import {
   sortConns,
   SortState,
 } from '~/modules/connections/utils';
-import { fetchServerIcons, readGroupIconAssignments } from '~/modules/proxies/groupIcons';
+import {
+  bundledIcon,
+  fetchServerIcons,
+  readGroupIconAssignments,
+} from '~/modules/proxies/groupIcons';
 import { useProxiesQueryNoSuspense } from '~/modules/proxies/hooks';
 import { isSwitchableGroup, ProxiesAppConfig } from '~/modules/proxies/utils';
 import { FormattedConn } from '~/store/connections';
 import { ProxiesMapping } from '~/store/types';
 import { ClashAPIConfig } from '~/types';
 
-import s from './Connections.module.scss';
 import ConnectionSettingsModal from './ConnectionSettingsModal';
 import { ConnectionsHeader, ConnTabKey } from './ConnectionsHeader';
 import { ConnectionStats } from './ConnectionStats';
@@ -45,9 +48,8 @@ type Props = {
 export default function Connections({ apiConfig, appConfig }: Props) {
   const { t } = useTranslation();
   const backendKey = apiConfig.baseURL || 'default';
-  const [iconOverrides, setIconOverrides] = useState<Record<string, string>>(
-    () => readGroupIconAssignments()[backendKey] || {},
-  );
+  const [iconOverrides, setIconOverrides] = useState<Record<string, string> | null>(null);
+  const [localBundle, setLocalBundle] = useState(false);
 
   React.useEffect(() => {
     let active = true;
@@ -55,9 +57,11 @@ export default function Connections({ apiConfig, appConfig }: Props) {
       try {
         const saved = await fetchServerIcons();
         if (active) {
+          setLocalBundle(!!saved?.sources);
           setIconOverrides(saved?.icons || readGroupIconAssignments()[backendKey] || {});
         }
       } catch (error) {
+        if (active) setIconOverrides((current) => current ?? {});
         console.error('Cannot load connection group icons', error);
       }
     };
@@ -143,15 +147,17 @@ export default function Connections({ apiConfig, appConfig }: Props) {
   } = useProxiesQueryNoSuspense(apiConfig);
   const proxies = proxiesData?.proxies ?? EMPTY_PROXIES;
   const chainIcons = React.useMemo(() => {
+    if (!iconOverrides) return {};
     const configured = Object.entries(proxies).reduce<Record<string, string>>(
       (icons, [name, proxy]) => {
-        if (proxy.icon) icons[name] = proxy.icon;
+        if (proxy.icon)
+          icons[name] = localBundle ? bundledIcon(proxy.icon) || proxy.icon : proxy.icon;
         return icons;
       },
       {},
     );
     return { ...configured, ...iconOverrides };
-  }, [proxies, iconOverrides]);
+  }, [proxies, iconOverrides, localBundle]);
   const groupNames = proxiesData?.groupNames ?? EMPTY_GROUP_NAMES;
 
   const switchableGroups = useMemo(() => {
@@ -255,7 +261,7 @@ export default function Connections({ apiConfig, appConfig }: Props) {
   }, [closeConns, filteredConns]);
 
   return (
-    <div className={s.page}>
+    <div className="flex flex-col h-full min-h-0">
       <ConnectionsHeader
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -275,7 +281,7 @@ export default function Connections({ apiConfig, appConfig }: Props) {
 
       <ConnectionStats {...stats} isLoading={isLoading} />
 
-      <div className={s.tableArea}>
+      <div className="relative flex flex-col flex-1 min-h-0 mt-3 mx-8 mb-6 max-[1024px]:mt-3 max-[1024px]:mx-4 max-[1024px]:mb-4 max-[768px]:mt-2 max-[768px]:mx-3 max-[768px]:mb-2.5">
         <ConnectionTable
           isLoading={isLoading}
           data={sortedRows}
