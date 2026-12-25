@@ -1,10 +1,35 @@
-const { test } = require('node:test');
+const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+
+const iconBytes = Buffer.from('local-icon-test');
+let iconSource;
+let iconSourcePort;
+
+before(async () => {
+  iconSource = require('node:http').createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': iconBytes.length });
+    response.end(iconBytes);
+  });
+  await new Promise((resolve) => iconSource.listen(0, '127.0.0.1', resolve));
+  iconSourcePort = iconSource.address().port;
+});
+
+after(async () => {
+  await new Promise((resolve) => iconSource.close(resolve));
+});
+
+function iconURL(name) {
+  return `http://127.0.0.1:${iconSourcePort}/${name}.png`;
+}
+
+function assertLocalIcon(value) {
+  assert.match(value, /^\/_yacd\/icon-files\/[a-f0-9]{64}\.png$/);
+}
 
 async function freePort() {
   const listener = net.createServer();
@@ -63,12 +88,12 @@ test('a migrated configuration keeps its icons after the configuration path chan
     instance = await start(firstConfig, dataFile);
     let state = await (await fetch(instance.url)).json();
     assert.equal(state.initialized, false);
-    state = await change(instance.url, 'POST', { icons: { Global: 'https://example.com/a.png' } });
-    assert.equal(state.icons.Global, 'https://example.com/a.png');
+    state = await change(instance.url, 'POST', { icons: { Global: iconURL('a') } });
+    assertLocalIcon(state.icons.Global);
     state = await change(instance.url, 'PATCH', { group: 'Global', url: null });
     assert.deepEqual(state.icons, {});
     state = await change(instance.url, 'POST', {
-      icons: { Global: 'https://example.com/old.png' },
+      icons: { Global: iconURL('old') },
     });
     assert.deepEqual(state.icons, {});
     const librariesURL = instance.url.replace('/icons', '/libraries');
@@ -76,7 +101,7 @@ test('a migrated configuration keeps its icons after the configuration path chan
       name: 'Example icons',
       source: 'https://example.com/icons.json',
       kind: 'json',
-      icons: [{ name: 'Example', category: 'Test', url: 'https://example.com/icon.png' }],
+      icons: [{ name: 'Example', category: 'Test', url: iconURL('icon') }],
     };
     let libraryState = await change(librariesURL, 'POST', library);
     assert.equal(libraryState.libraries.length, 1);
@@ -89,9 +114,9 @@ test('a migrated configuration keeps its icons after the configuration path chan
     assert.deepEqual(state.icons, {});
     state = await change(instance.url, 'PATCH', {
       group: 'Global',
-      url: 'https://example.com/b.png',
+      url: iconURL('b'),
     });
-    assert.equal(state.icons.Global, 'https://example.com/b.png');
+    assertLocalIcon(state.icons.Global);
     libraryState = await (await fetch(instance.url.replace('/icons', '/libraries'))).json();
     assert.equal(libraryState.libraries[0].id, libraryId);
     libraryState = await change(instance.url.replace('/icons', '/libraries'), 'DELETE', {
@@ -103,7 +128,7 @@ test('a migrated configuration keeps its icons after the configuration path chan
     instance = await start(firstConfig, dataFile);
     state = await (await fetch(instance.url)).json();
     assert.equal(state.initialized, true);
-    assert.equal(state.icons.Global, 'https://example.com/b.png');
+    assertLocalIcon(state.icons.Global);
   } finally {
     instance?.child.kill();
     fs.rmSync(directory, { recursive: true, force: true });
@@ -120,14 +145,14 @@ test('a legacy manual profile key migrates to a selectable template', async () =
     assert.equal(state.profile.name, 'openwrt-main');
     state = await change(instance.url, 'PATCH', {
       group: 'Google',
-      url: 'https://example.com/google.png',
+      url: iconURL('google'),
     });
-    assert.equal(state.icons.Google, 'https://example.com/google.png');
+    assertLocalIcon(state.icons.Google);
     instance.child.kill();
 
     instance = await start('', dataFile, 'openwrt-other');
     state = await (await fetch(instance.url)).json();
-    assert.equal(state.icons.Google, 'https://example.com/google.png');
+    assertLocalIcon(state.icons.Google);
     const templatesURL = instance.url.replace('/icons', '/templates');
     const templates = await (await fetch(templatesURL)).json();
     assert.equal(templates.templates[0].name, 'openwrt-main');
@@ -135,7 +160,7 @@ test('a legacy manual profile key migrates to a selectable template', async () =
 
     instance = await start('', dataFile, 'openwrt-main');
     state = await (await fetch(instance.url)).json();
-    assert.equal(state.icons.Google, 'https://example.com/google.png');
+    assertLocalIcon(state.icons.Google);
   } finally {
     instance?.child.kill();
     fs.rmSync(directory, { recursive: true, force: true });
@@ -152,7 +177,7 @@ test('templates can be created, selected, renamed, and deleted without a config 
     let templates = await (await fetch(templatesURL)).json();
     assert.equal(templates.templates.length, 1);
     const originalId = templates.activeId;
-    await change(instance.url, 'PATCH', { group: 'Google', url: 'https://example.com/a.png' });
+    await change(instance.url, 'PATCH', { group: 'Google', url: iconURL('a') });
 
     templates = await change(templatesURL, 'POST', { name: '另一份配置' });
     const secondId = templates.activeId;
@@ -160,7 +185,7 @@ test('templates can be created, selected, renamed, and deleted without a config 
     let state = await (await fetch(instance.url)).json();
     assert.deepEqual(state.icons, {});
     assert.equal(state.initialized, true);
-    await change(instance.url, 'PATCH', { group: 'Google', url: 'https://example.com/b.png' });
+    await change(instance.url, 'PATCH', { group: 'Google', url: iconURL('b') });
 
     templates = await change(templatesURL, 'PATCH', { id: secondId, name: '重命名模板' });
     assert.equal(templates.templates.find((item) => item.id === secondId).name, '重命名模板');
@@ -169,11 +194,11 @@ test('templates can be created, selected, renamed, and deleted without a config 
     const staleWrite = await fetch(instance.url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ group: 'Wrong', url: 'https://example.com/wrong.png', templateId: secondId }),
+      body: JSON.stringify({ group: 'Wrong', url: iconURL('wrong'), templateId: secondId }),
     });
     assert.equal(staleWrite.status, 409);
     state = await (await fetch(instance.url)).json();
-    assert.equal(state.icons.Google, 'https://example.com/a.png');
+    assertLocalIcon(state.icons.Google);
 
     templates = await change(templatesURL, 'DELETE', { id: secondId });
     assert.equal(templates.templates.length, 1);
@@ -189,7 +214,7 @@ test('templates can be created, selected, renamed, and deleted without a config 
     templates = await (await fetch(instance.url.replace('/icons', '/templates'))).json();
     assert.equal(templates.activeId, originalId);
     state = await (await fetch(instance.url)).json();
-    assert.equal(state.icons.Google, 'https://example.com/a.png');
+    assertLocalIcon(state.icons.Google);
   } finally {
     instance?.child.kill();
     fs.rmSync(directory, { recursive: true, force: true });
@@ -201,8 +226,8 @@ test('migration preserves every icon set in an older data file', async () => {
   const dataFile = path.join(directory, 'data', 'icons.json');
   fs.mkdirSync(path.dirname(dataFile));
   fs.writeFileSync(dataFile, JSON.stringify({ version: 1, profiles: {
-    first: { icons: { A: 'https://example.com/a.png' } },
-    second: { icons: { B: 'https://example.com/b.png' } },
+    first: { icons: { A: iconURL('a') } },
+    second: { icons: { B: iconURL('b') } },
   } }));
   let instance;
   try {
@@ -210,9 +235,11 @@ test('migration preserves every icon set in an older data file', async () => {
     const templatesURL = instance.url.replace('/icons', '/templates');
     const templates = await (await fetch(templatesURL)).json();
     assert.equal(templates.templates.length, 2);
-    assert.equal((await (await fetch(instance.url)).json()).icons.A, 'https://example.com/a.png');
+    const firstIcon = (await (await fetch(instance.url)).json()).icons.A;
+    assertLocalIcon(firstIcon);
+    assert.equal((await fetch(`http://127.0.0.1:${new URL(instance.url).port}${firstIcon}`)).status, 200);
     await change(templatesURL, 'PATCH', { id: 'second' });
-    assert.equal((await (await fetch(instance.url)).json()).icons.B, 'https://example.com/b.png');
+    assertLocalIcon((await (await fetch(instance.url)).json()).icons.B);
   } finally {
     instance?.child.kill();
     fs.rmSync(directory, { recursive: true, force: true });

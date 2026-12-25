@@ -8,6 +8,10 @@ const profileKey = process.env.YACD_PROFILE_KEY?.trim();
 const dataFile = process.env.YACD_ICON_DATA_FILE || '/data/group-icons.json';
 const port = Number(process.env.YACD_ICON_PORT || 3001);
 const host = process.env.YACD_ICON_HOST || '127.0.0.1';
+const assetDir = process.env.YACD_ICON_ASSET_DIR || path.join(path.dirname(dataFile), 'icon-assets');
+const iconAssetPrefix = '/_yacd/icon-files/';
+const maxIconBytes = 2 * 1024 * 1024;
+const iconFilePattern = /^[a-f0-9]{64}\.(?:png|jpg|jpeg|gif|webp|svg|ico|avif|bmp|img)$/;
 
 function legacyProfile() {
   if (profileKey) {
@@ -99,6 +103,70 @@ function validIcon(url) {
   }
 }
 
+function isLocalIconUrl(value) {
+  return typeof value === 'string' && value.startsWith(iconAssetPrefix) && iconFilePattern.test(value.slice(iconAssetPrefix.length));
+}
+
+function extensionForContentType(contentType) {
+  const type = (contentType || '').split(';', 1)[0].trim().toLowerCase();
+  return ({
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+    'image/svg+xml': 'svg',
+    'image/x-icon': 'ico',
+    'image/vnd.microsoft.icon': 'ico',
+    'image/avif': 'avif',
+    'image/bmp': 'bmp',
+  })[type] || 'img';
+}
+
+function contentTypeForExtension(extension) {
+  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', ico: 'image/x-icon', avif: 'image/avif', bmp: 'image/bmp' })[extension] || 'application/octet-stream';
+}
+
+async function downloadIcon(url) {
+  const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`Icon download returned ${response.status}`);
+  const length = Number(response.headers.get('content-length'));
+  if (Number.isFinite(length) && length > maxIconBytes) throw new Error('Icon is too large');
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length === 0 || bytes.length > maxIconBytes) throw new Error('Icon is empty or too large');
+  const hash = crypto.createHash('sha256').update(url).digest('hex');
+  const fileName = `${hash}.${extensionForContentType(response.headers.get('content-type'))}`;
+  fs.mkdirSync(assetDir, { recursive: true });
+  const filePath = path.join(assetDir, fileName);
+  if (!fs.existsSync(filePath)) fs.writeFileSync(filePath, bytes, { mode: 0o600 });
+  return iconAssetPrefix + fileName;
+}
+
+async function materializeIcon(value) {
+  if (isLocalIconUrl(value)) return value;
+  return downloadIcon(value);
+}
+
+async function materializeProfileIcons(data) {
+  let changed = false;
+  for (const profile of Object.values(data.profiles || {})) {
+    const icons = profile?.icons;
+    if (!icons || typeof icons !== 'object') continue;
+    for (const [group, value] of Object.entries(icons)) {
+      if (isLocalIconUrl(value) || !validIcon(value)) continue;
+      try {
+        const local = await materializeIcon(value);
+        if (local !== value) {
+          icons[group] = local;
+          changed = true;
+        }
+      } catch (error) {
+        console.error(`Could not materialize icon for ${group}:`, error.message);
+      }
+    }
+  }
+  return changed;
+}
+
 function validGroup(group) {
   return (
     typeof group === 'string' &&
@@ -133,8 +201,26 @@ function validLibrary(library) {
   );
 }
 
+function sendBinary(response, status, contentType, body) {
+  response.writeHead(status, {
+    'Content-Type': contentType,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.end(body);
+}
+
 const server = http.createServer(async (request, response) => {
   const pathname = new URL(request.url, 'http://localhost').pathname;
+  if (pathname.startsWith(iconAssetPrefix)) {
+    const fileName = pathname.slice(iconAssetPrefix.length);
+    if (request.method !== 'GET' && request.method !== 'HEAD') return send(response, 405, { error: 'Method not allowed' });
+    if (!iconFilePattern.test(fileName)) return send(response, 404, { error: 'Icon not found' });
+    const filePath = path.join(assetDir, fileName);
+    if (!fs.existsSync(filePath)) return send(response, 404, { error: 'Icon not found' });
+    const contentType = contentTypeForExtension(fileName.split('.').pop());
+    return sendBinary(response, 200, contentType, request.method === 'HEAD' ? Buffer.alloc(0) : fs.readFileSync(filePath));
+  }
   if (!['/_yacd/icons', '/_yacd/libraries', '/_yacd/templates'].includes(pathname)) {
     return send(response, 404, { error: 'Not found' });
   }
@@ -236,7 +322,9 @@ const server = http.createServer(async (request, response) => {
     }
 
     let data = readData();
-    if (ensureTemplates(data)) writeData(data);
+    let changed = ensureTemplates(data);
+    if (await materializeProfileIcons(data)) changed = true;
+    if (changed) writeData(data);
     let current = activeTemplate(data);
     if (request.method === 'GET') {
       const saved = data.profiles[current.id];
@@ -262,22 +350,24 @@ const server = http.createServer(async (request, response) => {
     }
     const icons = data.profiles[current.id]?.icons || {};
     if (request.method === 'PATCH') {
-      if (!body || !validGroup(body.group) || (body.url !== null && !validIcon(body.url))) {
+      if (!body || !validGroup(body.group) || (body.url !== null && !validIcon(body.url) && !isLocalIconUrl(body.url))) {
         return send(response, 400, { error: 'Invalid group or icon URL' });
       }
       if (body.url === null) delete icons[body.group];
-      else icons[body.group] = body.url;
+      else icons[body.group] = await materializeIcon(body.url);
     } else {
       if (!body || !body.icons || typeof body.icons !== 'object' || Array.isArray(body.icons)) {
         return send(response, 400, { error: 'Invalid icon map' });
       }
       for (const [group, url] of Object.entries(body.icons)) {
-        if (!validGroup(group) || !validIcon(url)) {
+        if (!validGroup(group) || (!validIcon(url) && !isLocalIconUrl(url))) {
           return send(response, 400, { error: 'Invalid icon map' });
         }
       }
       // Migrate old browser settings only into an empty server profile.
-      if (!data.profiles[current.id]) Object.assign(icons, body.icons);
+      if (!data.profiles[current.id]) {
+        for (const [group, url] of Object.entries(body.icons)) icons[group] = await materializeIcon(url);
+      }
     }
     data.profiles[current.id] = { icons };
     writeData(data);

@@ -14,7 +14,7 @@ The Docker panel and the Mihomo controller are on different origins, so allow th
 
 For a deployment that mounts `./conf.d` and `./html` into a stock `nginx` image, use `docker-compose.nginx-sidecar.yml` as a starting point. Keep the built UI in `./html`. The separate `yacd-icon-store` service writes to the host directory `./yacd-data`, which is mounted only into that service and must not be placed under `./html`. The Proxies page can create, rename, delete, and select shared icon templates; no OpenWrt filesystem mount or manual profile key is needed.
 
-Add all three exact locations below to the existing nginx `server { ... }` in `./conf.d`:
+Add all four exact locations below to the existing nginx `server { ... }` in `./conf.d`:
 
 ```nginx
 client_max_body_size 2m;
@@ -27,9 +27,14 @@ location = /_yacd/libraries {
 location = /_yacd/templates {
     proxy_pass http://yacd-icon-store:3001;
 }
+location ^~ /_yacd/icon-files/ {
+    proxy_pass http://yacd-icon-store:3001;
+}
 ```
 
-The icon service has no published host port. If you keep your own Compose file, add the `yacd-icon-store` service and the three nginx locations there. On the host, back up `./yacd-data/group-icons.json`. Each template keeps its icons when the OpenWrt configuration is updated. When switching the configuration on OpenWrt, select its matching icon template in the Proxies page. The Docker host cannot detect that remote switch automatically without an additional integration. The older local-file and manual profile-key settings are used only to name an existing saved icon set during migration to templates.
+The icon service has no published host port. If you keep your own Compose file, add the `yacd-icon-store` service and the four nginx locations there. On the host, back up `./yacd-data/group-icons.json`. Each template keeps its icons when the OpenWrt configuration is updated. When switching the configuration on OpenWrt, select its matching icon template in the Proxies page. The Docker host cannot detect that remote switch automatically without an additional integration. The older local-file and manual profile-key settings are used only to name an existing saved icon set during migration to templates.
+
+Selected template icons are stored under `./yacd-data/icon-assets`. The sidecar downloads an icon when it is selected and migrates remote URLs already saved in existing templates when the icon endpoint is opened. The panel then loads the local `/_yacd/icon-files/...` URL. Keep `./yacd-data` persistent and proxy the `/_yacd/icon-files/` location to `yacd-icon-store:3001`.
 
 ## Icon libraries and configuration defaults
 
