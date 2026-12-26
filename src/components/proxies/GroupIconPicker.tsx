@@ -1,3 +1,4 @@
+import { ChevronDown, Trash2 } from 'lucide-react';
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -47,8 +48,12 @@ export function GroupIconPicker({
   const [libraries, setLibraries] = React.useState<IconLibrary[]>([]);
   const [libraryId, setLibraryId] = React.useState('all');
   const [libraryURL, setLibraryURL] = React.useState('');
-  const [libraryBusy, setLibraryBusy] = React.useState(false);
+  const [managing, setManaging] = React.useState(false);
+  const [libraryAction, setLibraryAction] = React.useState<'add' | 'refresh' | 'delete' | null>(
+    null,
+  );
   const [libraryError, setLibraryError] = React.useState('');
+  const libraryDisabled = !!libraryAction || !['server', 'local'].includes(storageMode);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -57,6 +62,7 @@ export function GroupIconPicker({
       setCustomUrl('');
       setInvalidUrl(false);
       setSaveError(false);
+      setManaging(false);
       setLibraryError('');
     }
   }, [isOpen]);
@@ -91,6 +97,12 @@ export function GroupIconPicker({
   const libraryIcons =
     libraryId === 'all' ? allIcons : allIcons.filter((icon) => icon.libraryId === libraryId);
   const categories = [...new Set(libraryIcons.map((icon) => icon.category))].sort();
+  const missingLibrary = libraryId !== 'all' && libraryId !== 'builtin' && !selectedLibrary;
+  const missingCategory = !!category && !categories.includes(category);
+  React.useEffect(() => {
+    if (missingLibrary) setLibraryId('all');
+    if (missingLibrary || missingCategory) setCategory('');
+  }, [missingLibrary, missingCategory]);
 
   const visibleIcons = React.useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
@@ -103,8 +115,8 @@ export function GroupIconPicker({
 
   const addLibrary = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (libraryBusy || !['server', 'local'].includes(storageMode)) return;
-    setLibraryBusy(true);
+    if (libraryDisabled) return;
+    setLibraryAction('add');
     setLibraryError('');
     try {
       const library = await loadLibraryFromURL(libraryURL);
@@ -113,33 +125,36 @@ export function GroupIconPicker({
       setLibraryId(saved.find((item) => item.source === library.source)?.id || 'all');
       setCategory('');
       setLibraryURL('');
+      setManaging(false);
     } catch (error) {
       console.error('Cannot add icon library', error);
       setLibraryError(error instanceof Error ? error.message : t('icon_library_add_failed'));
     } finally {
-      setLibraryBusy(false);
+      setLibraryAction(null);
     }
   };
 
-  const removeLibrary = async () => {
-    if (!selectedLibrary || libraryBusy) return;
-    setLibraryBusy(true);
+  const removeLibrary = async (library: IconLibrary) => {
+    if (
+      libraryDisabled ||
+      !window.confirm(t('icon_library_delete_confirm', { name: library.name }))
+    )
+      return;
+    setLibraryAction('delete');
     setLibraryError('');
     try {
-      setLibraries(await deleteIconLibrary(selectedLibrary.id, storageMode === 'server'));
-      setLibraryId('all');
-      setCategory('');
+      setLibraries(await deleteIconLibrary(library.id, storageMode === 'server'));
     } catch (error) {
       console.error('Cannot remove icon library', error);
       setLibraryError(t('icon_library_remove_failed'));
     } finally {
-      setLibraryBusy(false);
+      setLibraryAction(null);
     }
   };
 
   const refreshLibrary = async () => {
-    if (!selectedLibrary || libraryBusy) return;
-    setLibraryBusy(true);
+    if (!selectedLibrary || libraryDisabled) return;
+    setLibraryAction('refresh');
     setLibraryError('');
     try {
       const library = await loadLibraryFromURL(selectedLibrary.source);
@@ -148,7 +163,7 @@ export function GroupIconPicker({
       console.error('Cannot refresh icon library', error);
       setLibraryError(t('icon_library_refresh_failed'));
     } finally {
-      setLibraryBusy(false);
+      setLibraryAction(null);
     }
   };
 
@@ -209,6 +224,7 @@ export function GroupIconPicker({
       <div className={s.libraryRow}>
         <select
           value={libraryId}
+          disabled={!!libraryAction}
           onChange={(event) => {
             setLibraryId(event.target.value);
             setCategory('');
@@ -224,16 +240,47 @@ export function GroupIconPicker({
           ))}
         </select>
         {selectedLibrary ? (
-          <>
-            <button type="button" onClick={() => void refreshLibrary()} disabled={libraryBusy}>
-              {t('refresh_icon_library')}
-            </button>
-            <button type="button" onClick={() => void removeLibrary()} disabled={libraryBusy}>
-              {t('remove_icon_library')}
-            </button>
-          </>
+          <button type="button" onClick={() => void refreshLibrary()} disabled={libraryDisabled}>
+            {t('refresh_icon_library')}
+          </button>
         ) : null}
+        <button type="button" aria-expanded={managing} onClick={() => setManaging(!managing)}>
+          {t('manage_icon_libraries')} ({libraries.length})
+          <ChevronDown size={16} aria-hidden />
+        </button>
       </div>
+      {managing ? (
+        <ul className={s.libraryList} aria-label={t('manage_icon_libraries')}>
+          {libraries.length === 0 ? (
+            <li className={s.empty}>{t('no_custom_icon_libraries')}</li>
+          ) : null}
+          {libraries.map((library) => {
+            const source = new URL(library.source);
+            return (
+              <li key={library.id} className={s.libraryRow}>
+                <div className={s.libraryInfo}>
+                  <strong>{library.name}</strong>
+                  <span>
+                    {library.kind === 'github' ? 'GitHub' : 'JSON'} ·{' '}
+                    {t('icons_found', { count: library.icons.length })} · {source.host}
+                    {source.pathname}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={s.deleteLibrary}
+                  aria-label={t('delete_icon_library', { name: library.name })}
+                  onClick={() => void removeLibrary(library)}
+                  disabled={libraryDisabled}
+                >
+                  <Trash2 size={15} aria-hidden />
+                  {t('delete')}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       <form className={s.libraryRow} onSubmit={(event) => void addLibrary(event)}>
         <input
           type="url"
@@ -243,11 +290,8 @@ export function GroupIconPicker({
           aria-label={t('icon_library_url')}
           required
         />
-        <button
-          type="submit"
-          disabled={libraryBusy || storageMode === 'error' || storageMode === 'loading'}
-        >
-          {libraryBusy ? t('icon_library_adding') : t('add_icon_library')}
+        <button type="submit" disabled={libraryDisabled}>
+          {libraryAction === 'add' ? t('icon_library_adding') : t('add_icon_library')}
         </button>
       </form>
       {libraryError ? (

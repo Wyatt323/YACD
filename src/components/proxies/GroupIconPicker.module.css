@@ -64,6 +64,9 @@
   }
 
   button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     flex-shrink: 0;
     padding: 9px 10px;
     border: 1px solid var(--color-card-border);
@@ -71,6 +74,63 @@
     background: var(--color-card);
     color: var(--fg-app);
     cursor: pointer;
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+
+    &:hover:not(:disabled),
+    &[aria-expanded='true'] {
+      border-color: var(--color-focus-blue);
+    }
+
+    &[aria-expanded='true'] svg {
+      transform: rotate(180deg);
+    }
+
+    &.deleteLibrary {
+      color: var(--fg-danger);
+      padding: 7px 10px;
+
+      &:hover:not(:disabled) {
+        border-color: currentColor;
+        background: var(--bg-danger-soft);
+      }
+    }
+  }
+}
+
+.libraryList {
+  margin: 0;
+  padding: 0 12px;
+  flex: none;
+  max-height: min(210px, 30vh);
+  overflow: auto;
+  border: 1px solid var(--color-card-border);
+  border-radius: 10px;
+  font-size: 0.88rem;
+  list-style: none;
+
+  li {
+    padding: 10px 0;
+  }
+
+  li + li {
+    border-top: 1px solid var(--color-card-border);
+  }
+}
+
+.libraryInfo {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  span {
+    display: block;
+    margin-top: 3px;
+    color: var(--fg-muted);
+    font-size: 0.78rem;
   }
 }
 
@@ -202,10 +262,9 @@
 }
 
 @media (max-width: 540px) {
-  .libraryRow {
+  .libraryRow:has(select) {
     flex-wrap: wrap;
 
-    input,
     select {
       flex-basis: 100%;
     }
